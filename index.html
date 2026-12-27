@@ -1,36 +1,41 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PDF Compressor</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <style>
+*{box-sizing:border-box}
 body{font-family:Arial;background:#f3f5f9;padding:20px;color:#222}
 .box{max-width:620px;margin:25px auto;background:white;padding:25px;border-radius:12px;box-shadow:0 2px 12px #ddd}
 h1{text-align:center}
-label{display:block;margin-top:15px;font-weight:bold}
-input,select,button{width:100%;padding:12px;margin-top:8px;border:1px solid #ccc;border-radius:7px;box-sizing:border-box}
+label{display:block;margin-top:17px;font-weight:bold}
+input,select,button{width:100%;padding:12px;margin-top:8px;border:1px solid #ccc;border-radius:7px}
 button{background:#1769e0;color:white;border:0;font-weight:bold;cursor:pointer}
 button:disabled{opacity:.5}
-#status{white-space:pre-wrap;margin-top:15px}
+#status{white-space:pre-wrap;margin-top:15px;line-height:1.6}
+#download{display:none;margin-top:15px}
 </style>
 </head>
 <body>
 <div class="box">
 <h1>PDF Compressor</h1>
 <p>Select your PDF file</p>
-<input type="file" id="file" accept="application/pdf">
+<input type="file" id="file" accept=".pdf,application/pdf">
 
 <label>Target Size</label>
 <select id="target">
 <option value="">Select Target Size</option>
-<option>25</option><option>50</option><option>75</option>
-<option>100</option><option>200</option><option>500</option>
+<option value="25">25 KB</option>
+<option value="50">50 KB</option>
+<option value="75">75 KB</option>
+<option value="100">100 KB</option>
+<option value="200">200 KB</option>
+<option value="500">500 KB</option>
 <option value="custom">Custom KB</option>
 </select>
-<input id="customKB" type="number" placeholder="Custom KB" style="display:none">
+<input id="customKB" type="number" min="1" placeholder="Enter target KB" hidden>
 
 <label>Compress Quality</label>
 <select id="quality">
@@ -39,12 +44,14 @@ button:disabled{opacity:.5}
 <option value="low">Low Quality</option>
 <option value="custom">Custom Quality</option>
 </select>
-<input id="customQuality" type="number" min="10" max="100" placeholder="Quality 10–100%" style="display:none">
+<input id="customQuality" type="number" min="10" max="100"
+placeholder="Quality 10–100%" hidden>
 
-<button id="go">Compress PDF</button>
+<button id="go">Check PDF</button>
 <div id="status"></div>
-<a id="download" style="display:none">Download PDF</a>
+<a id="download">Download PDF</a>
 </div>
+
 <script>
 const file=document.getElementById('file');
 const target=document.getElementById('target');
@@ -55,42 +62,95 @@ const status=document.getElementById('status');
 const download=document.getElementById('download');
 const go=document.getElementById('go');
 
-target.onchange=()=>{
- customKB.style.display=target.value==='custom'?'block':'none';
- quality.disabled=!!target.value;
-};
-quality.onchange=()=>{
- customQuality.style.display=quality.value==='custom'?'block':'none';
- target.disabled=!!quality.value;
-};
+function updateMode(){
+ const targetMode=target.value!=="";
+ quality.disabled=targetMode;
+ customKB.hidden=target.value!=="custom";
+ customQuality.hidden=quality.value!=="custom";
+ target.disabled=quality.value!=="";
+}
 
-go.onclick=async()=>{
+target.addEventListener('change',()=>{
+ if(target.value) quality.value="";
+ updateMode();
+});
+
+quality.addEventListener('change',()=>{
+ if(quality.value) target.value="";
+ updateMode();
+});
+
+updateMode();
+
+go.addEventListener('click',async()=>{
  const f=file.files[0];
- if(!f){alert('Select a PDF first');return;}
- if(!window.PDFLib){status.textContent='PDF library could not load. Check internet and reload.';return;}
- go.disabled=true;download.style.display='none';
- status.textContent='Checking PDF...';
+ download.style.display="none";
+
+ if(!f){
+  status.textContent="Please select a PDF file.";
+  return;
+ }
+
+ if(!window.PDFLib){
+  status.textContent="PDF library failed to load. Check your internet connection.";
+  return;
+ }
+
+ if(target.value==="custom" &&
+ (!customKB.value || Number(customKB.value)<=0)){
+  status.textContent="Enter a valid custom target size.";
+  return;
+ }
+
+ if(quality.value==="custom" &&
+ (!customQuality.value || Number(customQuality.value)<10 ||
+ Number(customQuality.value)>100)){
+  status.textContent="Enter quality between 10 and 100.";
+  return;
+ }
+
+ go.disabled=true;
+ status.textContent="Checking PDF. Please wait...";
+
  try{
   const bytes=await f.arrayBuffer();
   const source=await PDFLib.PDFDocument.load(bytes);
-  const pages=source.getPageCount();
+  const originalPages=source.getPageCount();
+
+  if(originalPages===0) throw new Error("No pages found.");
+
   const output=await PDFLib.PDFDocument.create();
   const copied=await output.copyPages(source,source.getPageIndices());
-  copied.forEach(p=>output.addPage(p));
+  copied.forEach(page=>output.addPage(page));
+
   const result=await output.save();
   const check=await PDFLib.PDFDocument.load(result);
-  if(check.getPageCount()!==pages)throw new Error('Page count mismatch. Download stopped.');
-  const blob=new Blob([result],{type:'application/pdf'});
+
+  if(check.getPageCount()!==originalPages){
+   throw new Error("Page count mismatch. Download stopped.");
+  }
+
+  const blob=new Blob([result],{type:"application/pdf"});
+
+  if(blob.size===0) throw new Error("Invalid empty output.");
+
   const url=URL.createObjectURL(blob);
   download.href=url;
-  download.download='checked-'+f.name;
-  download.style.display='block';
-  const oldSize=(f.size/1024).toFixed(1);
-  const newSize=(blob.size/1024).toFixed(1);
-  status.textContent='Original: '+oldSize+' KB\nOutput: '+newSize+' KB\nPages preserved: '+pages+'\n\nThis safe test does not compress the PDF yet. It verifies page preservation.';
- }catch(e){status.textContent='Error: '+e.message;}
- finally{go.disabled=false;}
-};
+  download.download="checked-"+f.name;
+  download.style.display="inline-block";
+
+  status.textContent=
+   "Original size: "+(f.size/1024).toFixed(2)+" KB"+
+   "\nOutput size: "+(blob.size/1024).toFixed(2)+" KB"+
+   "\nPages preserved: "+originalPages+
+   "\n\nIMPORTANT: This version checks and copies PDF pages. It does NOT compress the PDF yet.";
+ }catch(error){
+  status.textContent="Error: "+error.message+
+  "\nYour original file has not been changed.";
+ }finally{
+  go.disabled=false;
+ }
+});
 </script>
 </body>
 </html>
