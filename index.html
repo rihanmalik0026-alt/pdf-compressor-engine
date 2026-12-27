@@ -1,0 +1,157 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF Compressor</title>
+<style>
+body{font-family:Arial;background:#f3f5f9;margin:0;padding:20px;color:#222}
+.container{max-width:650px;margin:30px auto;background:white;padding:25px;border-radius:14px;box-shadow:0 3px 18px #ddd}
+h1{text-align:center}
+.box{border:1px solid #ddd;padding:16px;border-radius:10px;margin:15px 0}
+label{display:block;margin:10px 0}
+select,input,button{width:100%;padding:12px;margin-top:8px;border:1px solid #ccc;border-radius:7px;box-sizing:border-box}
+button{background:#1769e0;color:white;border:0;font-weight:bold;cursor:pointer}
+button:disabled{background:#999}
+.note{font-size:13px;color:#666}
+#status{margin-top:15px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<div class="container">
+<h1>PDF Compressor</h1>
+<p>Compress your PDF file online.</p>
+
+<div class="box">
+<label>Select PDF file</label>
+<input type="file" id="file" accept="application/pdf">
+</div>
+
+<div class="box">
+<h3>Target Size</h3>
+<select id="target">
+<option value="">Select Target Size</option>
+<option value="25">25 KB</option>
+<option value="50">50 KB</option>
+<option value="75">75 KB</option>
+<option value="100">100 KB</option>
+<option value="200">200 KB</option>
+<option value="500">500 KB</option>
+<option value="custom">Custom KB</option>
+</select>
+<input id="customKB" type="number" min="1" placeholder="Enter custom KB" style="display:none">
+<p class="note">Selecting Target Size disables Quality mode.</p>
+</div>
+
+<div class="box">
+<h3>Compress Quality</h3>
+<select id="quality">
+<option value="ebook" selected>Medium Quality — Recommended</option>
+<option value="printer">High Quality</option>
+<option value="screen">Low Quality</option>
+<option value="custom">Custom Quality</option>
+</select>
+<input id="customQuality" type="number" min="10" max="100" placeholder="Enter quality 10–100%" style="display:none">
+<p class="note">Selecting Quality disables Target Size mode.</p>
+</div>
+
+<button id="compress">Compress PDF</button>
+<div id="status"></div>
+<a id="download" style="display:none" download="compressed.pdf">Download Compressed PDF</a>
+</div>
+
+<script type="module">
+import loadWASM from "https://esm.sh/@okathira/ghostpdl-wasm@1.1.0";
+
+const fileInput=document.getElementById("file");
+const target=document.getElementById("target");
+const quality=document.getElementById("quality");
+const customKB=document.getElementById("customKB");
+const customQuality=document.getElementById("customQuality");
+const status=document.getElementById("status");
+const btn=document.getElementById("compress");
+const download=document.getElementById("download");
+
+target.onchange=()=>{
+  customKB.style.display=target.value==="custom"?"block":"none";
+  if(target.value) quality.disabled=true;
+  else quality.disabled=false;
+};
+quality.onchange=()=>{
+  customQuality.style.display=quality.value==="custom"?"block":"none";
+  if(quality.value) target.disabled=true;
+  else target.disabled=false;
+};
+
+btn.onclick=async()=>{
+  const file=fileInput.files[0];
+  if(!file){alert("Please select a PDF file.");return;}
+  if(!target.value&&!quality.value){alert("Select a compression option.");return;}
+  if(target.value==="custom"&&Number(customKB.value)<=0){alert("Enter valid target KB.");return;}
+  if(quality.value==="custom"&&(!customQuality.value||customQuality.value<10||customQuality.value>100)){alert("Enter quality between 10 and 100.");return;}
+
+  btn.disabled=true;
+  status.textContent="Loading PDF engine. Please wait...";
+  download.style.display="none";
+
+  try{
+    const Module=await loadWASM();
+    const input=new Uint8Array(await file.arrayBuffer());
+    Module.FS.writeFile("input.pdf",input);
+
+    let setting="/ebook";
+    if(target.value){
+      setting="/screen";
+    }else if(quality.value==="printer"){
+      setting="/printer";
+    }else if(quality.value==="screen"){
+      setting="/screen";
+    }else if(quality.value==="custom"){
+      const q=Number(customQuality.value);
+      setting=q>=75?"/printer":q>=40?"/ebook":"/screen";
+    }
+
+    const args=[
+      "-sDEVICE=pdfwrite",
+      "-dCompatibilityLevel=1.4",
+      "-dNOPAUSE","-dBATCH","-dQUIET",
+      "-dDetectDuplicateImages=true",
+      "-dCompressFonts=true",
+      "-dPDFSETTINGS="+setting,
+      "-sOutputFile=output.pdf",
+      "input.pdf"
+    ];
+    Module.callMain(args);
+    const output=Module.FS.readFile("output.pdf");
+    const blob=new Blob([output],{type:"application/pdf"});
+
+    const oldURL=download.href;
+    if(oldURL)URL.revokeObjectURL(oldURL);
+    download.href=URL.createObjectURL(blob);
+    download.download="compressed-"+file.name;
+    download.style.display="block";
+
+    const originalKB=(file.size/1024).toFixed(1);
+    const resultKB=(blob.size/1024).toFixed(1);
+    let msg="Original: "+originalKB+" KB\nCompressed: "+resultKB+" KB\n";
+    if(blob.size<file.size){
+      msg+="Reduced by "+((1-blob.size/file.size)*100).toFixed(1)+"%.";
+    }else{
+      msg+="Size did not decrease. Original PDF is smaller; use the original file.";
+    }
+    if(target.value){
+      const wanted=target.value==="custom"?Number(customKB.value):Number(target.value);
+      msg+="\nRequested target: "+wanted+" KB.";
+      if(blob.size/1024>wanted)msg+="\nTarget could not be reached.";
+    }
+    status.textContent=msg;
+  }catch(e){
+    status.textContent="Compression failed: "+(e.message||e);
+  }finally{
+    btn.disabled=false;
+  }
+};
+</script>
+</body>
+</html>
